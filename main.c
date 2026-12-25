@@ -5,6 +5,7 @@
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspctrl.h>
+#include <pspaudio.h>
 
 PSP_MODULE_INFO("AshValley", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
@@ -34,6 +35,11 @@ static Item it[IN];
 static unsigned int tex[6][256];
 static int blx[40], bly[40], nb, walk, ts = 2;
 static int hr[16][4], nh, sel, diff = 1, sc = 1;
+static volatile int sfx, sfxt;
+static const char *msg;
+static int msgt;
+static unsigned int shirt = RGB(115,70,95);
+static void play(int k) { sfxt = 0; sfx = k; }
 static int state, px, py, dx, dy, hp, food, water, cans, bottles, ammo, bands;
 static int gun, parts, bleed, tick, atk, shot, noise, hurt, tx, ty;
 
@@ -103,7 +109,7 @@ static void reset(void) {
   for (y = 0; y < 3; y++) for (x = 0; x < 3; x++) map[y][x] = GRASS;
   px = py = 24; dx = 1; dy = 0;
   hp = food = water = 100; cans = bottles = bands = 1;
-  nb = walk = ammo = gun = parts = bleed = tick = atk = shot = noise = hurt = 0;
+  msgt = nb = walk = ammo = gun = parts = bleed = tick = atk = shot = noise = hurt = 0;
   for (j = 0; j < ZN; j++) spawn(&z[j]);
 }
 static void update(unsigned int held, unsigned int press, int ax, int ay) {
@@ -119,7 +125,7 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
   if ((held & PSP_CTRL_UP) || ay < 60) my = -1;
   if ((held & PSP_CTRL_DOWN) || ay > 195) my = 1;
   if (mx || my) {
-    walk++; dx = mx; dy = my; step(&px, &py, mx*sp, my*sp);
+    walk++; dx = mx; dy = my; for (i = 0; i < sp; i++) step(&px, &py, mx, my);
     if (sp == 3 && tick%20 == 0) water--;
   }
   if (food > 0 && tick%60 == 0) food--;
@@ -137,12 +143,12 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
   }
   if ((press & PSP_CTRL_CIRCLE) && bands && (bleed || hp < 100)) { bands--; bleed = 0; hp = CAP(hp+25); }
   if ((press & PSP_CTRL_CROSS) && !atk) {
-    atk = 10;
+    atk = 10; play(2);
     for (i = 0; i < ZN; i++)
       if (abs(z[i].x-px-dx*12) < 14 && abs(z[i].y-py-dy*12) < 14 && --z[i].hp <= 0) die(&z[i]);
   }
   if ((press & PSP_CTRL_RTRIGGER) && gun && ammo && !shot) {
-    ammo--; shot = 8; noise = 150;
+    ammo--; shot = 8; noise = 150; play(1);
     for (s = 8; s < 200; s += 4) {
       tx = px+dx*s; ty = py+dy*s;
       if (tile(tx, ty) == WALL || tile(tx, ty) == TREE) break;
@@ -158,6 +164,10 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
     if (it[i].type == BANDAGE) bands++;
     if (it[i].type == GUN) { gun = 1; ammo += 5; }
     if (it[i].type == PART) parts++;
+    {
+      static const char *got[7] = {"", "FOUND FOOD", "FOUND WATER", "FOUND AMMO", "FOUND BANDAGE", "FOUND A GUN", "FOUND A RADIO PART"};
+      msg = got[it[i].type]; msgt = 60; play(3);
+    }
     it[i].type = NONE;
   }
   for (i = 0; i < ZN; i++) {
@@ -166,11 +176,13 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
     int chase = d < (noise ? 320 : NIGHT ? 150 : 100);
     if (chase) {
       step(&e->x, &e->y, SGN(ex), SGN(ey));
-      if (NIGHT && tick%3 == 0) step(&e->x, &e->y, SGN(ex), SGN(ey));
+      if ((i%7 == 0 && tick%2) || (NIGHT && tick%3 == 0)) step(&e->x, &e->y, SGN(ex), SGN(ey));
     } else if (tick%2 && (tick/45+i)%4 == 0) step(&e->x, &e->y, i%3-1, (i/3)%3-1);
     if (e->cd) e->cd--;
-    else if (d < 14) { hp -= 10; e->cd = 30; hurt = 6; if (rand()%4 == 0) bleed = 1; }
+    else if (d < 14) { hp -= 10; e->cd = 30; hurt = 6; play(4); if (rand()%4 == 0) bleed = 1; }
   }
+  if (msgt) msgt--;
+  if (tick%200 == 0) for (i = 0; i < ZN; i++) if (abs(z[i].x-px)+abs(z[i].y-py) < 200) { play(5); break; }
   if (parts >= 3) state = WON;
   if (hp <= 0) state = DEAD;
 }
@@ -188,7 +200,7 @@ static unsigned int pal(char c) {
     case 'k': return RGB(22,18,24);    case 's': return RGB(232,184,140);
     case 'h': return RGB(95,55,30);    case 'j': return RGB(60,115,200);
     case 'p': return RGB(70,62,85);    case 'b': return RGB(165,110,50);
-    case 'g': return RGB(145,175,100); case 'q': return RGB(115,70,95);
+    case 'g': return RGB(145,175,100); case 'q': return shirt;
     case 'r': return RGB(225,40,40);   case 'w': return RGB(245,245,235);
     case 'y': return RGB(250,210,60);  case 'o': return RGB(230,120,40);
     case 'c': return RGB(90,200,255);  default: return RGB(130,135,150);
@@ -335,7 +347,11 @@ static void draw(void) {
     if (it[i].type == PART && (tick/8)&1) disk(x, y, 7, RGB(250,230,140));
     spr(x-4, y-4-((tick/12+i)&1), icon[it[i].type], 8, 0);
   }
-  for (i = 0; i < ZN; i++) man(z[i].x-cx, z[i].y-cy, 1, (tick/8+i)&1, z[i].x > px);
+  for (i = 0; i < ZN; i++) {
+    shirt = i%7 ? RGB(115,70,95) : RGB(210,45,35);
+    man(z[i].x-cx, z[i].y-cy, 1, (tick/(i%7 ? 8 : 4)+i)&1, z[i].x > px);
+  }
+  shirt = RGB(115,70,95);
   man(sx, sy, 0, (walk/5)&1, dx < 0);
   if (gun) box(sx+(dx<0?-9:3), sy, 7, 2, RGB(30,30,35));
   if (atk > 4) for (i = -2; i <= 2; i++) box(sx+dx*14-dy*i*3, sy+dy*14+dx*i*3, 3, 3, RGB(255,255,255));
@@ -378,11 +394,13 @@ static void draw(void) {
     if (t == WALL || t == WATER || t == FLOOR) fb[(42+j)*512+W-68+i] = t == WATER ? RGB(60,130,220) : t == WALL ? RGB(220,200,180) : RGB(140,100,70);
   }
   if (tick/8&1) box(W-69+px/T, 41+py/T, 3, 3, RGB(255,255,0));
+  for (i = 0; i < IN; i++) if (it[i].type == PART) box(W-69+it[i].x/T, 41+it[i].y/T, 3, 3, RGB(255,60,255));
+  if (msgt && state == PLAY) big(228, msg, 2, RGB(255,235,120));
   if (bleed && (tick/10)&1) text(8, 56, "BLEEDING", RGB(255,60,60));
   if (state != PLAY) {
     shade(0, 0, W, H);
     big(70, state == DEAD ? "YOU DIED" : state == WON ? "RESCUED" : "PAUSED", 8, RGB(240,80,50));
-    snprintf(b, sizeof b, "DAY %d", tick/3600+1); big(140, b, 3, RGB(240,240,240));
+    snprintf(b, sizeof b, "DAY %d   KILLS %d", tick/3600+1, nb); big(140, b, 3, RGB(240,240,240));
     big(190, state == PAUSE ? "START RESUME    SELECT MENU" : "PRESS START", 2, RGB(250,210,60));
   }
 }
@@ -391,6 +409,7 @@ static void input(unsigned int held, unsigned int press, int ax, int ay, unsigne
     if (press & PSP_CTRL_START) state = PAUSE;
     else update(held, press, ax, ay);
   } else if (state == TITLE) {
+    if (press) play(2);
     if (press & PSP_CTRL_UP) sel = (sel+3)%4;
     if (press & PSP_CTRL_DOWN) sel = (sel+1)%4;
     if (sel == 1 && (press & (PSP_CTRL_LEFT|PSP_CTRL_RIGHT|PSP_CTRL_CROSS))) diff = (diff+(press & PSP_CTRL_LEFT ? 2 : 1))%3;
@@ -410,11 +429,41 @@ static int cb_thread(SceSize args, void *argp) {
   sceKernelSleepThreadCB();
   return 0;
 }
+static int snd_thread(SceSize args, void *argp) {
+  static short out[512] __attribute__((aligned(64)));
+  static const int len[6] = {0, 9000, 3000, 6000, 8000, 26000};
+  int ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, 512, PSP_AUDIO_FORMAT_MONO);
+  unsigned int r = 1, ph = 0, t = 0;
+  int wind = 0;
+  while (ch >= 0) {
+    int i;
+    for (i = 0; i < 512; i++, t++) {
+      int k = sfx, v, n;
+      r = r*1103515245u + 12345u;
+      n = (int)((r>>16) & 0x3FFF) - 0x2000;
+      wind += (n-wind) >> 6;
+      v = wind * (int)(2 + ((t>>16) & 1)) / 2;
+      if (k && sfxt < len[k]) {   /* 1 shot, 2 swing, 3 pickup, 4 hurt, 5 groan */
+        int s;
+        ph += k == 3 ? (sfxt < 3000 ? 86000000u : 128000000u) : k == 4 ? 14000000u : 9000000u;
+        s = k == 1 ? n : k == 2 ? n/3 : (ph>>31) ? 4000 : -4000;
+        if (k == 5) s = (int)(ph>>19) - 4096 + n/4;
+        v += s * ((len[k]-sfxt)>>4) / (len[k]>>4);
+        sfxt++;
+      }
+      out[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+    }
+    sceAudioOutputBlocking(ch, PSP_AUDIO_VOLUME_MAX/2, out);
+  }
+  return 0;
+}
 int main(void) {
   unsigned int last = 0, frames = 0;
   int buf = 0;
   SceCtrlData pad;
   int th = sceKernelCreateThread("cb", cb_thread, 0x11, 0xFA0, 0, NULL);
+  if (th >= 0) sceKernelStartThread(th, 0, NULL);
+  th = sceKernelCreateThread("snd", snd_thread, 0x12, 0x2000, PSP_THREAD_ATTR_USER, NULL);
   if (th >= 0) sceKernelStartThread(th, 0, NULL);
   sceDisplaySetMode(0, W, H);
   sceCtrlSetSamplingCycle(0);

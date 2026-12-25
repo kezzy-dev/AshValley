@@ -2,6 +2,7 @@ TARGET = AshValley
 OBJS = main.o
 CFLAGS = -O2 -G0 -Wall
 BUILD_PRX = 1
+LIBS = -lpspaudio
 EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = Ash Valley
 PSP_EBOOT_ICON = ICON0.PNG
