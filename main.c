@@ -13,7 +13,7 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 #define H 272
 #define N 64
 #define T 16
-#define ZN 60
+#define ZN (30+diff*30)
 #define IN 90
 #define RGB(r,g,b) (0xFF000000u|((b)<<16)|((g)<<8)|(r))
 #define SGN(v) (((v)>0)-((v)<0))
@@ -22,17 +22,18 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 enum { GRASS, TREE, WATER, WALL, FLOOR };
 enum { NONE, FOOD, BOTTLE, AMMO, BANDAGE, GUN, PART };
-enum { TITLE, PLAY, DEAD, WON };
+enum { TITLE, PLAY, DEAD, WON, HELP, PAUSE };
 
 typedef struct { int x, y, hp, cd; } Zed;
 typedef struct { int x, y, type; } Item;
 
 static unsigned int fb[512*H];
 static unsigned char map[N][N];
-static Zed z[ZN];
+static Zed z[90];
 static Item it[IN];
 static unsigned int tex[6][256];
 static int blx[40], bly[40], nb, walk, ts = 2;
+static int hr[16][4], nh, sel, diff = 1, sc = 1;
 static int state, px, py, dx, dy, hp, food, water, cans, bottles, ammo, bands;
 static int gun, parts, bleed, tick, atk, shot, noise, hurt, tx, ty;
 
@@ -78,6 +79,7 @@ static void reset(void) {
   int x, y, c, j, n = 0, k = 0;
   for (y = 0; y < N; y++) for (x = 0; x < N; x++) map[y][x] = rand()%10 ? GRASS : TREE;
   memset(it, 0, sizeof it);
+  nh = 0;
   for (c = 0; c < 16; c++) {   /* one house or pond per 16x16 block */
     int hx = c%4*16+2+rand()%5, hy = c/4*16+2+rand()%5;
     int w = 5+rand()%4, h = 5+rand()%3, pond = c%5 == 2;
@@ -89,6 +91,7 @@ static void reset(void) {
       map[hy+y][hx+x] = t;
     }
     if (pond) continue;
+    hr[nh][0] = hx; hr[nh][1] = hy; hr[nh][2] = w; hr[nh][3] = h; nh++;
     for (j = 0; j < 6; j++) {
       int type = j < 4 ? 1+rand()%4 : j == 4 ? (k%4 == 0 ? GUN : NONE) : (k%4 == 3 ? PART : NONE);
       it[n].x = (hx+1+rand()%(w-2))*T+8;
@@ -193,7 +196,7 @@ static unsigned int pal(char c) {
 }
 static void spr(int x, int y, const char *s, int w, int flip) {
   int i;
-  for (i = 0; s[i]; i++) if (s[i] != '.') box(x+(flip ? w-1-i%w : i%w), y+i/w, 1, 1, pal(s[i]));
+  for (i = 0; s[i]; i++) if (s[i] != '.') box(x+(flip ? w-1-i%w : i%w)*sc, y+i/w*sc, sc, sc, pal(s[i]));
 }
 static void maketex(void) {
   int i, n;
@@ -221,9 +224,9 @@ static void man(int x, int y, int zed, int frame, int flip) {
     "....kkkk.......khhhhk.....khhhhhhk....khsssssk....kssksksk.....kssssk.....kbkjjjk....kbbkjjjjk...kbbkjjsjk...kbbkjjjjk....kkppppk...",
     "....kkkk.......kggggk.....kggggggk....kgrggrgk....kggggggk.....kgkkgk.....kqqqqqkkk..kqqqrqqgggk.kqkqqqqkkk..kgkqqrqk.....kkppppk..."};
   static const char *legs[2] = {"...kpkkpk......kpk.kpk.....kk...kk..", "....kppk........kppk........kkkk...."};
-  shade(x-5, y+5, 11, 3);
-  spr(x-6, y-8, body[zed], 12, flip);
-  spr(x-6, y+3, legs[frame], 12, flip);
+  shade(x-5*sc, y+5*sc, 11*sc, 3*sc);
+  spr(x-6*sc, y-8*sc, body[zed], 12, flip);
+  spr(x-6*sc, y+3*sc, legs[frame], 12, flip);
 }
 static const char *icon[7] = {"",
   "..mmmm....wwww....oooo....oyyo....oyyo....oooo....mmmm..",
@@ -237,7 +240,69 @@ static void bar(int y, const char *label, int v, unsigned int c) {
   text(8, y, label, RGB(255,255,255));
   box(50, y, 104, 10, RGB(15,15,18)); box(52, y+2, v, 6, c); box(52, y+2, v, 2, RGB(255,255,255));
 }
+static void big(int y, const char *s, int size, unsigned int c) {
+  int x = W/2-(int)strlen(s)*size*2;
+  ts = size; text(x+size/2+1, y+size/2+1, s, RGB(0,0,0)); text(x, y, s, c); ts = 2;
+}
+static void roofs(int cx, int cy) {
+  int k, j;
+  for (k = 0; k < nh; k++) {
+    int x = hr[k][0]*T, y = hr[k][1]*T, w = hr[k][2]*T, h = hr[k][3]*T;
+    if (px >= x && px < x+w && py >= y && py < y+h) continue;
+    x -= cx; y -= cy;
+    for (j = -6; j < h-16; j++) {
+      int s = j < (h-22)/2 ? 22 : 0;
+      box(x-3, y+j, w+6, 1, j%5 == 0 ? RGB(60,32,35) : k&1 ? RGB(145+s,62+s,48+s) : RGB(68+s,80+s,105+s));
+    }
+    box(x-3, y+(h-22)/2, w+6, 2, RGB(205,170,150));
+    shade(x-3, y+h-16, w+6, 5);
+    box(x+w-22, y-12, 9, 14, RGB(130,80,65)); box(x+w-23, y-13, 11, 3, RGB(50,40,40));
+    box(x+w-13, y+h-11, 8, 7, RGB(235,200,100)); box(x+w-10, y+h-11, 1, 7, RGB(60,40,30));
+  }
+}
+static void menu(void) {
+  static const char *mode[3] = {"EASY MODE", "NORMAL MODE", "HARD MODE"};
+  static const char *help[6] = {"FIND 3 RADIO PARTS IN THE HOUSES", "DPAD OR STICK MOVE    L RUN", "CROSS HIT    R SHOOT",
+    "SQUARE EAT   TRIANGLE DRINK", "CIRCLE BANDAGE   START PAUSE", "PRESS CIRCLE TO GO BACK"};
+  static int t;
+  int i, j, x, y;
+  t++;
+  for (y = 0; y < H; y++) box(0, y, W, 1, RGB(24+y/3, 14+y/10, 40+y/12));
+  disk(430, 48, 30, RGB(130,65,65)); disk(430, 48, 24, RGB(250,218,175)); disk(422, 42, 5, RGB(225,188,152)); disk(439, 57, 6, RGB(225,188,152));
+  for (x = 0; x < W; x += 2) {
+    box(x, 135+abs(x%220-110)/2, 2, H, RGB(45,26,55));
+    box(x, 175+abs((x+70)%130-65)/2, 2, H, RGB(24,16,34));
+  }
+  for (j = 0; j < 130; j++) {
+    box(45-j/8, 75+j, 2, 1, RGB(10,8,14)); box(45+j/8, 75+j, 2, 1, RGB(10,8,14));
+    if (j%14 == 0) box(45-j/8, 75+j, j/4+2, 2, RGB(10,8,14));
+  }
+  if (t/20&1) disk(46, 73, 3, RGB(255,50,40));
+  for (i = 0; i < 24; i++) {
+    int h = 30+i*37%25;
+    for (j = 0; j < h; j++) box(i*22-j/3, 240-h+j, j*2/3+2, 1, RGB(9,9,14));
+  }
+  box(0, 236, W, H-236, RGB(9,9,14));
+  sc = 3;
+  man(20+t/4%110, 236, 1, t/12&1, 0); man(80+t/6%60, 242, 1, t/15&1, 0); man(420, 236, 0, 0, 1);
+  sc = 1;
+  for (i = 0; i < 60; i++) box((i*97+t/2)%W, (i*53+t*(1+i%3)/2)%H, 1+(i%5 == 0), 1+(i%5 == 0), RGB(170,145,150));
+  if (state == HELP) {
+    shade(0, 0, W, H); shade(0, 0, W, H);
+    for (i = 0; i < 6; i++) big(50+i*32, help[i], 2, i == 5 ? RGB(250,210,60) : RGB(240,240,240));
+    return;
+  }
+  big(20, "ASH VALLEY", 8, RGB(240,95,55));
+  for (i = 0; i < 4; i++) {
+    const char *s = i == 0 ? "NEW GAME" : i == 1 ? mode[diff] : i == 2 ? "HOW TO PLAY" : "QUIT";
+    y = 92+i*26;
+    shade(140, y-6, 200, 22);
+    if (i == sel) { box(140, y-6, 200, 22, RGB(150,50,40)); box(148, y+2, 6, 6, RGB(250,210,60)); box(326, y+2, 6, 6, RGB(250,210,60)); }
+    big(y, s, 2, i == sel ? RGB(255,240,180) : RGB(200,195,200));
+  }
+}
 static void draw(void) {
+  if (state == TITLE || state == HELP) { menu(); return; }
   char b[40];
   int i, j, x, y, p = tick%3600, amt;
   int cx = px-W/2, cy = py-H/2, sx, sy;
@@ -283,6 +348,8 @@ static void draw(void) {
     shade(x+3, y+11, 16, 6); box(x+6, y+8, 4, 7, RGB(90,60,35));
     disk(x+8, y+5, 9, RGB(22,62,34)); disk(x+7, y+4, 7, RGB(38,95,42)); disk(x+5, y+2, 3, RGB(75,135,52));
   }
+  roofs(cx, cy);
+  for (i = 0; i < 30; i++) box((i*97+tick/2)%W, (i*61+tick*(1+i%2)/2)%H, 2, 1, RGB(185,180,170));
   amt = p < 2200 ? 0 : p < 2500 ? (p-2200)/2 : p < 3450 ? 150 : 3600-p;
   if (shot > 5) amt /= 2;
   if (amt) for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
@@ -305,19 +372,37 @@ static void draw(void) {
     }
     if (gun) spr(236, H-17, icon[GUN], 8, 0);
   }
+  shade(W-70, 40, 68, 68);
+  for (j = 0; j < N; j++) for (i = 0; i < N; i++) {
+    int t = map[j][i];
+    if (t == WALL || t == WATER || t == FLOOR) fb[(42+j)*512+W-68+i] = t == WATER ? RGB(60,130,220) : t == WALL ? RGB(220,200,180) : RGB(140,100,70);
+  }
+  if (tick/8&1) box(W-69+px/T, 41+py/T, 3, 3, RGB(255,255,0));
   if (bleed && (tick/10)&1) text(8, 56, "BLEEDING", RGB(255,60,60));
   if (state != PLAY) {
-    static const char *help[] = {"FIND 3 RADIO PARTS IN THE HOUSES", "DPAD OR STICK MOVE    L RUN",
-      "CROSS HIT    R SHOOT", "SQUARE EAT   TRIANGLE DRINK", "CIRCLE BANDAGE", "PRESS START"};
-    const char *title = state == DEAD ? "YOU DIED" : state == WON ? "RESCUED" : "ASH VALLEY";
-    shade(0, 0, W, H); shade(90, 92, 300, 140);
-    ts = 6;
-    x = W/2 - (int)strlen(title)*12;
-    text(x+3, 43, title, RGB(20,0,0)); text(x, 40, title, RGB(240,80,50));
-    ts = 2;
-    for (i = 0; i < 6; i++) text(W/2-(int)strlen(help[i])*4, 102+i*21, help[i], i == 5 ? RGB(250,210,60) : RGB(240,240,240));
-    man(60, 150, 0, 0, 0); man(420, 150, 1, 0, 1);
+    shade(0, 0, W, H);
+    big(70, state == DEAD ? "YOU DIED" : state == WON ? "RESCUED" : "PAUSED", 8, RGB(240,80,50));
+    snprintf(b, sizeof b, "DAY %d", tick/3600+1); big(140, b, 3, RGB(240,240,240));
+    big(190, state == PAUSE ? "START RESUME    SELECT MENU" : "PRESS START", 2, RGB(250,210,60));
   }
+}
+static void input(unsigned int held, unsigned int press, int ax, int ay, unsigned int frames) {
+  if (state == PLAY) {
+    if (press & PSP_CTRL_START) state = PAUSE;
+    else update(held, press, ax, ay);
+  } else if (state == TITLE) {
+    if (press & PSP_CTRL_UP) sel = (sel+3)%4;
+    if (press & PSP_CTRL_DOWN) sel = (sel+1)%4;
+    if (sel == 1 && (press & (PSP_CTRL_LEFT|PSP_CTRL_RIGHT|PSP_CTRL_CROSS))) diff = (diff+(press & PSP_CTRL_LEFT ? 2 : 1))%3;
+    else if (press & PSP_CTRL_CROSS) {
+      if (sel == 0) { srand(frames); reset(); state = PLAY; }
+      if (sel == 2) state = HELP;
+      if (sel == 3) sceKernelExitGame();
+    }
+  } else if (state == PAUSE) {
+    if (press & PSP_CTRL_START) state = PLAY;
+    if (press & PSP_CTRL_SELECT) state = TITLE;
+  } else if (press & (state == HELP ? PSP_CTRL_CIRCLE : PSP_CTRL_START)) state = TITLE;
 }
 static int exit_cb(int a, int b, void *c) { sceKernelExitGame(); return 0; }
 static int cb_thread(SceSize args, void *argp) {
@@ -341,8 +426,7 @@ int main(void) {
     unsigned int press;
     sceCtrlPeekBufferPositive(&pad, 1);
     press = pad.Buttons & ~last; last = pad.Buttons; frames++;
-    if (state == PLAY) update(pad.Buttons, press, pad.Lx, pad.Ly);
-    else if (press & PSP_CTRL_START) { srand(frames); reset(); state = PLAY; }
+    input(pad.Buttons, press, pad.Lx, pad.Ly, frames);
     draw();
     memcpy(vram, fb, sizeof fb);
     sceDisplayWaitVblankStart();
