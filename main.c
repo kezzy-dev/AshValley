@@ -31,6 +31,8 @@ static unsigned int fb[512*H];
 static unsigned char map[N][N];
 static Zed z[ZN];
 static Item it[IN];
+static unsigned int tex[6][256];
+static int blx[40], bly[40], nb, walk, ts = 2;
 static int state, px, py, dx, dy, hp, food, water, cans, bottles, ammo, bands;
 static int gun, parts, bleed, tick, atk, shot, noise, hurt, tx, ty;
 
@@ -43,12 +45,12 @@ static void text(int x, int y, const char *s, unsigned int c) {
   static const unsigned short num[10] = {075557,026227,071747,071717,055711,074717,074757,071111,075757,075717};
   static const unsigned short abc[26] = {025755,065656,034443,065556,074647,074644,034553,055755,072227,011152,055655,044447,057755,
     065555,025552,065644,025563,065655,034216,072222,055557,055552,055775,055255,055222,071247};
-  for (; *s; s++, x += 8) {
+  for (; *s; s++, x += ts*4) {
     int i, g = 0;
     if (*s >= '0' && *s <= '9') g = num[*s-'0'];
     else if (*s >= 'A' && *s <= 'Z') g = abc[*s-'A'];
     for (i = 0; i < 15; i++)
-      if (g>>(14-i) & 1) box(x+(i%3)*2, y+(i/3)*2, 2, 2, c);
+      if (g>>(14-i) & 1) box(x+(i%3)*ts, y+(i/3)*ts, ts, ts, c);
   }
 }
 static int tile(int x, int y) {
@@ -67,6 +69,10 @@ static void spawn(Zed *e) {
   do { e->x = rand()%(N*T); e->y = rand()%(N*T); }
   while (blocked(e->x, e->y) || abs(e->x-px)+abs(e->y-py) < 320);
   e->hp = 3; e->cd = 0;
+}
+static void die(Zed *e) {
+  blx[nb%40] = e->x; bly[nb%40] = e->y; nb++;
+  spawn(e);
 }
 static void reset(void) {
   int x, y, c, j, n = 0, k = 0;
@@ -94,7 +100,7 @@ static void reset(void) {
   for (y = 0; y < 3; y++) for (x = 0; x < 3; x++) map[y][x] = GRASS;
   px = py = 24; dx = 1; dy = 0;
   hp = food = water = 100; cans = bottles = bands = 1;
-  ammo = gun = parts = bleed = tick = atk = shot = noise = hurt = 0;
+  nb = walk = ammo = gun = parts = bleed = tick = atk = shot = noise = hurt = 0;
   for (j = 0; j < ZN; j++) spawn(&z[j]);
 }
 static void update(unsigned int held, unsigned int press, int ax, int ay) {
@@ -110,7 +116,7 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
   if ((held & PSP_CTRL_UP) || ay < 60) my = -1;
   if ((held & PSP_CTRL_DOWN) || ay > 195) my = 1;
   if (mx || my) {
-    dx = mx; dy = my; step(&px, &py, mx*sp, my*sp);
+    walk++; dx = mx; dy = my; step(&px, &py, mx*sp, my*sp);
     if (sp == 3 && tick%20 == 0) water--;
   }
   if (food > 0 && tick%60 == 0) food--;
@@ -130,7 +136,7 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
   if ((press & PSP_CTRL_CROSS) && !atk) {
     atk = 10;
     for (i = 0; i < ZN; i++)
-      if (abs(z[i].x-px-dx*12) < 14 && abs(z[i].y-py-dy*12) < 14 && --z[i].hp <= 0) spawn(&z[i]);
+      if (abs(z[i].x-px-dx*12) < 14 && abs(z[i].y-py-dy*12) < 14 && --z[i].hp <= 0) die(&z[i]);
   }
   if ((press & PSP_CTRL_RTRIGGER) && gun && ammo && !shot) {
     ammo--; shot = 8; noise = 150;
@@ -138,7 +144,7 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
       tx = px+dx*s; ty = py+dy*s;
       if (tile(tx, ty) == WALL || tile(tx, ty) == TREE) break;
       for (i = 0; i < ZN; i++)
-        if (abs(z[i].x-tx) < 8 && abs(z[i].y-ty) < 8) { spawn(&z[i]); s = 999; break; }
+        if (abs(z[i].x-tx) < 8 && abs(z[i].y-ty) < 8) { die(&z[i]); s = 999; break; }
     }
   }
   for (i = 0; i < IN; i++) {
@@ -165,11 +171,75 @@ static void update(unsigned int held, unsigned int press, int ax, int ay) {
   if (parts >= 3) state = WON;
   if (hp <= 0) state = DEAD;
 }
+static void shade(int x, int y, int w, int h) {
+  int i, j;
+  for (j = y<0?0:y; j < y+h && j < H; j++) for (i = x<0?0:x; i < x+w && i < W; i++)
+    fb[j*512+i] = 0xFF000000u | ((fb[j*512+i]>>1) & 0x7F7F7F);
+}
+static void disk(int x, int y, int r, unsigned int c) {
+  int j, w;
+  for (j = -r; j <= r; j++) { for (w = r; w*w+j*j > r*r+r/2; w--); box(x-w, y+j, w*2+1, 1, c); }
+}
+static unsigned int pal(char c) {
+  switch (c) {
+    case 'k': return RGB(22,18,24);    case 's': return RGB(232,184,140);
+    case 'h': return RGB(95,55,30);    case 'j': return RGB(60,115,200);
+    case 'p': return RGB(70,62,85);    case 'b': return RGB(165,110,50);
+    case 'g': return RGB(145,175,100); case 'q': return RGB(115,70,95);
+    case 'r': return RGB(225,40,40);   case 'w': return RGB(245,245,235);
+    case 'y': return RGB(250,210,60);  case 'o': return RGB(230,120,40);
+    case 'c': return RGB(90,200,255);  default: return RGB(130,135,150);
+  }
+}
+static void spr(int x, int y, const char *s, int w, int flip) {
+  int i;
+  for (i = 0; s[i]; i++) if (s[i] != '.') box(x+(flip ? w-1-i%w : i%w), y+i/w, 1, 1, pal(s[i]));
+}
+static void maketex(void) {
+  int i, n;
+  for (i = 0; i < 256; i++) {
+    int x = i%16, y = i/16, r;
+    for (n = 0; n < 3; n++) {
+      r = rand()%10;
+      tex[n][i] = RGB(56+r/2, 102+r, 48);
+      if (rand()%24 == 0) tex[n][i] = RGB(100,148,62);
+      if (n == 2 && rand()%60 == 0) tex[n][i] = RGB(235,220,130);
+    }
+    r = rand()%14;
+    tex[3][i] = (y%4 == 0 || (x+(y/4%2)*4)%8 == 0) ? RGB(85,78,74) : RGB(145+r,80+r,62);
+    tex[4][i] = (y%5 == 0 || x == (y/5*7)%16) ? RGB(92,66,44) : RGB(146+r,110+r,72);
+    tex[5][i] = ((y == 4 && x < 6) || (y == 12 && x > 7 && x < 14)) ? RGB(125,190,232) : RGB(34,92+r,160+r);
+  }
+}
+static void blit(int x, int y, const unsigned int *t, int s) {
+  int i, j;
+  for (j = 0; j < 16; j++) if (y+j >= 0 && y+j < H)
+    for (i = 0; i < 16; i++) if (x+i >= 0 && x+i < W) fb[(y+j)*512+x+i] = t[j*16+((i+s)&15)];
+}
+static void man(int x, int y, int zed, int frame, int flip) {
+  static const char *body[2] = {
+    "....kkkk.......khhhhk.....khhhhhhk....khsssssk....kssksksk.....kssssk.....kbkjjjk....kbbkjjjjk...kbbkjjsjk...kbbkjjjjk....kkppppk...",
+    "....kkkk.......kggggk.....kggggggk....kgrggrgk....kggggggk.....kgkkgk.....kqqqqqkkk..kqqqrqqgggk.kqkqqqqkkk..kgkqqrqk.....kkppppk..."};
+  static const char *legs[2] = {"...kpkkpk......kpk.kpk.....kk...kk..", "....kppk........kppk........kkkk...."};
+  shade(x-5, y+5, 11, 3);
+  spr(x-6, y-8, body[zed], 12, flip);
+  spr(x-6, y+3, legs[frame], 12, flip);
+}
+static const char *icon[7] = {"",
+  "..mmmm....wwww....oooo....oyyo....oyyo....oooo....mmmm..",
+  "...ww......cc......cccc....cwcc....cwcc....cccc....cccc..",
+  ".........y.y.y...y.y.y...o.o.o...o.o.o..kkkkkkk.kkkkkkk.",
+  ".........wwwwww..wwrrww..wrrrrw..wwrrww..wwwwww.........",
+  "........kkkkkkk.kmmmmmk.kkkkkkk..kmk.....khk.....kkk....",
+  "......m......m..kkkkkkk.kmmkrrk.kmmkyyk.kmmkkkk.kkkkkkk."};
+static void bar(int y, const char *label, int v, unsigned int c) {
+  if (v < 0) v = 0;
+  text(8, y, label, RGB(255,255,255));
+  box(50, y, 104, 10, RGB(15,15,18)); box(52, y+2, v, 6, c); box(52, y+2, v, 2, RGB(255,255,255));
+}
 static void draw(void) {
-  static const unsigned int tc[5] = {RGB(60,110,50), RGB(60,110,50), RGB(40,90,170), RGB(110,100,95), RGB(150,120,85)};
-  static const unsigned int ic[7] = {0, RGB(230,130,30), RGB(90,200,255), RGB(255,230,60), RGB(255,255,255), RGB(20,20,20), RGB(240,50,240)};
-  char b[80];
-  int i, j, x, y;
+  char b[40];
+  int i, j, x, y, p = tick%3600, amt;
   int cx = px-W/2, cy = py-H/2, sx, sy;
   if (cx < 0) cx = 0;
   if (cy < 0) cy = 0;
@@ -177,35 +247,76 @@ static void draw(void) {
   if (cy > N*T-H) cy = N*T-H;
   sx = px-cx; sy = py-cy;
   for (j = cy/T; j <= (cy+H-1)/T; j++) for (i = cx/T; i <= (cx+W-1)/T; i++) {
-    box(i*T-cx, j*T-cy, T, T, tc[map[j][i]]);
-    if (map[j][i] == TREE) box(i*T-cx+2, j*T-cy+2, 12, 12, RGB(25,70,30));
+    int t = map[j][i], hs = (i*i*3+j*7+i*j)%9;
+    x = i*T-cx; y = j*T-cy;
+    blit(x, y, tex[t == WATER ? 5 : t == WALL ? 3 : t == FLOOR ? 4 : hs == 0 ? 2 : hs&1], t == WATER ? tick/5 : 0);
+    if (t == WATER) {
+      unsigned int sand = RGB(190,170,115);
+      if (tile(i*T, j*T-1) != WATER) box(x, y, 16, 3, sand);
+      if (tile(i*T, j*T+16) != WATER) box(x, y+13, 16, 3, sand);
+      if (tile(i*T-1, j*T) != WATER) box(x, y, 3, 16, sand);
+      if (tile(i*T+16, j*T) != WATER) box(x+13, y, 3, 16, sand);
+    }
+    if (t == WALL && tile(i*T, j*T-1) != WALL) box(x, y, 16, 3, RGB(200,175,150));
+    if (t != WALL && j && map[j-1][i] == WALL) shade(x, y, 16, 6);
   }
-  for (i = 0; i < IN; i++) if (it[i].type) box(it[i].x-cx-3, it[i].y-cy-3, 6, 6, ic[it[i].type]);
-  for (i = 0; i < ZN; i++) {
-    x = z[i].x-cx; y = z[i].y-cy;
-    box(x-5, y-5, 10, 10, RGB(140,165,110));
-    box(x-3, y-2, 2, 2, RGB(200,0,0)); box(x+2, y-2, 2, 2, RGB(200,0,0));
+  for (i = 0; i < nb && i < 40; i++) {
+    x = blx[i]-cx; y = bly[i]-cy;
+    disk(x, y, 4, RGB(120,15,20)); disk(x+6, y+3, 2, RGB(120,15,20)); box(x-7, y-4, 2, 2, RGB(150,20,25));
   }
-  box(sx-5, sy-5, 10, 10, RGB(40,60,160));
-  box(sx-3, sy-3, 6, 6, RGB(230,190,150));
-  box(sx+dx*8-1, sy+dy*8-1, 3, 3, RGB(255,255,255));
-  if (atk > 5) box(sx+dx*13-4, sy+dy*13-4, 8, 8, RGB(220,220,220));
-  if (shot > 4) for (i = 1; i <= 10; i++)
-    box(sx+(tx-px)*i/10, sy+(ty-py)*i/10, 2, 2, RGB(255,240,120));
-  if (NIGHT) for (y = 0; y < H; y++) for (x = 0; x < W; x++)
-    if ((x-sx)*(x-sx)+(y-sy)*(y-sy) > 4900)
-      fb[y*512+x] = 0xFF000000u | ((fb[y*512+x]>>2) & 0x3F3F3F);
-  box(0, 0, W, 16, RGB(0,0,0)); box(0, H-16, W, 16, RGB(0,0,0));
-  snprintf(b, sizeof b, "HP %d FOOD %d WATER %d DAY %d PARTS %d OF 3", hp, food, water, tick/3600+1, parts);
-  text(4, 3, b, hurt ? RGB(255,60,60) : RGB(255,255,255));
-  snprintf(b, sizeof b, "CANS %d BOTTLES %d AMMO %d BANDAGE %d %s", cans, bottles, ammo, bands, bleed ? "BLEEDING" : "");
-  text(4, H-13, b, RGB(255,255,255));
+  for (i = 0; i < IN; i++) if (it[i].type) {
+    x = it[i].x-cx; y = it[i].y-cy;
+    shade(x-4, y+4, 8, 2);
+    if (it[i].type == PART && (tick/8)&1) disk(x, y, 7, RGB(250,230,140));
+    spr(x-4, y-4-((tick/12+i)&1), icon[it[i].type], 8, 0);
+  }
+  for (i = 0; i < ZN; i++) man(z[i].x-cx, z[i].y-cy, 1, (tick/8+i)&1, z[i].x > px);
+  man(sx, sy, 0, (walk/5)&1, dx < 0);
+  if (gun) box(sx+(dx<0?-9:3), sy, 7, 2, RGB(30,30,35));
+  if (atk > 4) for (i = -2; i <= 2; i++) box(sx+dx*14-dy*i*3, sy+dy*14+dx*i*3, 3, 3, RGB(255,255,255));
+  if (shot > 5) {
+    for (i = 2; i <= 12; i++) box(sx+(tx-px)*i/12, sy+(ty-py)*i/12, 2, 2, RGB(255,240,150));
+    disk(sx+dx*11, sy+dy*11, 4, RGB(255,190,50)); disk(sx+dx*11, sy+dy*11, 2, RGB(255,255,220));
+  }
+  for (j = cy/T; j <= (cy+H-1)/T; j++) for (i = cx/T; i <= (cx+W-1)/T; i++) if (map[j][i] == TREE) {
+    x = i*T-cx; y = j*T-cy;
+    shade(x+3, y+11, 16, 6); box(x+6, y+8, 4, 7, RGB(90,60,35));
+    disk(x+8, y+5, 9, RGB(22,62,34)); disk(x+7, y+4, 7, RGB(38,95,42)); disk(x+5, y+2, 3, RGB(75,135,52));
+  }
+  amt = p < 2200 ? 0 : p < 2500 ? (p-2200)/2 : p < 3450 ? 150 : 3600-p;
+  if (shot > 5) amt /= 2;
+  if (amt) for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    unsigned int c = fb[y*512+x];
+    int f = ((x-sx)*(x-sx)+(y-sy)*(y-sy)-1600)>>5, k;
+    f = f < 0 ? 0 : f > 256 ? 256 : f;
+    k = 256-((amt*f)>>8);
+    fb[y*512+x] = (0xFF000000u | ((((c&0xFF00FF)*k)>>8)&0xFF00FF) | ((((c&0xFF00)*k)>>8)&0xFF00)) + (((f*amt)>>11)<<16);
+  }
+  if (hurt) { box(0,0,W,5,RGB(200,20,20)); box(0,H-5,W,5,RGB(200,20,20)); box(0,0,5,H,RGB(200,20,20)); box(W-5,0,5,H,RGB(200,20,20)); }
+  shade(4, 4, 156, 46); shade(W-112, 4, 108, 32); shade(4, H-22, 250, 18);
+  bar(8, "HP", hp, RGB(220,50,60)); bar(22, "FOOD", food, RGB(230,140,40)); bar(36, "H2O", water, RGB(50,160,240));
+  snprintf(b, sizeof b, "DAY %d", tick/3600+1); text(W-106, 8, b, RGB(255,230,150));
+  snprintf(b, sizeof b, "PARTS %d OF 3", parts); text(W-106, 22, b, RGB(255,255,255));
+  {
+    int n[4] = {cans, bottles, ammo, bands};
+    for (i = 0; i < 4; i++) {
+      spr(10+i*56, H-17, icon[i+1], 8, 0);
+      snprintf(b, sizeof b, "%d", n[i]); text(22+i*56, H-18, b, RGB(255,255,255));
+    }
+    if (gun) spr(236, H-17, icon[GUN], 8, 0);
+  }
+  if (bleed && (tick/10)&1) text(8, 56, "BLEEDING", RGB(255,60,60));
   if (state != PLAY) {
     static const char *help[] = {"FIND 3 RADIO PARTS IN THE HOUSES", "DPAD OR STICK MOVE    L RUN",
       "CROSS HIT    R SHOOT", "SQUARE EAT   TRIANGLE DRINK", "CIRCLE BANDAGE", "PRESS START"};
-    box(80, 50, 320, 170, RGB(15,15,20));
-    text(200, 62, state == DEAD ? "YOU DIED" : state == WON ? "RESCUED" : "ASH VALLEY", RGB(255,80,60));
-    for (i = 0; i < 6; i++) text(110, 92+i*20, help[i], RGB(255,255,255));
+    const char *title = state == DEAD ? "YOU DIED" : state == WON ? "RESCUED" : "ASH VALLEY";
+    shade(0, 0, W, H); shade(90, 92, 300, 140);
+    ts = 6;
+    x = W/2 - (int)strlen(title)*12;
+    text(x+3, 43, title, RGB(20,0,0)); text(x, 40, title, RGB(240,80,50));
+    ts = 2;
+    for (i = 0; i < 6; i++) text(W/2-(int)strlen(help[i])*4, 102+i*21, help[i], i == 5 ? RGB(250,210,60) : RGB(240,240,240));
+    man(60, 150, 0, 0, 0); man(420, 150, 1, 0, 1);
   }
 }
 static int exit_cb(int a, int b, void *c) { sceKernelExitGame(); return 0; }
@@ -223,6 +334,7 @@ int main(void) {
   sceDisplaySetMode(0, W, H);
   sceCtrlSetSamplingCycle(0);
   sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+  maketex();
   reset();
   while (1) {
     unsigned char *vram = (unsigned char *)0x44000000 + buf*0x88000;
